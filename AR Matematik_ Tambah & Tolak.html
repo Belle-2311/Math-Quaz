@@ -1,0 +1,1211 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR Matematik: Tambah & Tolak</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Fredoka (mesra kanak-kanak & jelas dibaca) -->
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Fredoka', sans-serif;
+            overflow: hidden;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+            background: #0f172a;
+        }
+
+        /* Animasi latar belakang alternatif jika kamera tiada / ditolak */
+        @keyframes gradientBG {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        .fallback-bg {
+            background: linear-gradient(-45deg, #1e1b4b, #312e81, #1e3a8a, #0f766e);
+            background-size: 400% 400%;
+            animation: gradientBG 15s ease infinite;
+        }
+
+        /* Animasi butang 3D mesra kanak-kanak */
+        .btn-3d {
+            transition: transform 0.1s ease, box-shadow 0.1s ease;
+        }
+        .btn-3d:active {
+            transform: translateY(4px);
+            box-shadow: 0 2px 0 rgba(0, 0, 0, 0.3) !important;
+        }
+
+        /* Gegaran apabila jawapan salah */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-10px); }
+            40%, 80% { transform: translateX(10px); }
+        }
+        .animate-shake {
+            animation: shake 0.4s ease-in-out;
+        }
+
+        /* Pop animasi untuk kad soalan */
+        @keyframes popIn {
+            0% { transform: scale(0.8); opacity: 0; }
+            70% { transform: scale(1.05); }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop {
+            animation: popIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+
+        /* Video AR cermin (mirror) untuk kamera hadapan */
+        .mirror-video {
+            transform: scaleX(-1);
+        }
+    </style>
+</head>
+<body class="w-screen h-screen relative overflow-hidden text-white">
+
+    <!-- 1. Lapisan Latar Belakang Kamera AR & Fallback -->
+    <div id="ar-background" class="absolute inset-0 w-full h-full fallback-bg z-0 overflow-hidden">
+        <!-- Suapan Kamera Langsung -->
+        <video id="webcam-video" autoplay playsinline muted class="w-full h-full object-cover hidden"></video>
+        <!-- Kanvas tersembunyi untuk mengesan pergerakan tangan (Motion Detection) -->
+        <canvas id="motion-canvas" class="hidden"></canvas>
+    </div>
+
+    <!-- 2. Kanvas Permainan Utama (Buih AR 3D, Zarah Konfeti, Reticle) -->
+    <canvas id="game-canvas" class="absolute inset-0 w-full h-full z-10 cursor-pointer"></canvas>
+
+    <!-- 3. Antaramuka HUD Semasa Bermain (Disembunyikan pada menu utama) -->
+    <div id="game-hud" class="hidden absolute inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
+        
+        <!-- Bar Atas: Nyawa, Skor, Butang Kawalan -->
+        <div class="flex flex-wrap items-center justify-between gap-2 w-full max-w-4xl mx-auto">
+            <!-- Nyawa (Hati) & Kombo -->
+            <div class="flex items-center gap-3 bg-slate-900/75 backdrop-blur-md px-4 py-2 rounded-2xl border-2 border-white/20 shadow-lg pointer-events-auto">
+                <div id="hearts-container" class="flex items-center gap-1 text-2xl sm:text-3xl">
+                    <span>❤️</span><span>❤️</span><span>❤️</span>
+                </div>
+                <div id="streak-badge" class="hidden bg-amber-500 text-slate-950 font-bold text-xs sm:text-sm px-2.5 py-1 rounded-full animate-bounce">
+                    🔥 2x Kombo!
+                </div>
+            </div>
+
+            <!-- Skor & Masa -->
+            <div class="flex items-center gap-3 bg-slate-900/75 backdrop-blur-md px-4 py-2 rounded-2xl border-2 border-white/20 shadow-lg">
+                <div class="text-center">
+                    <div class="text-[10px] sm:text-xs uppercase tracking-wider text-sky-300 font-semibold">Markah</div>
+                    <div id="score-display" class="text-xl sm:text-2xl font-bold text-yellow-300 leading-none">0</div>
+                </div>
+                <div class="w-px h-7 bg-white/20"></div>
+                <div class="text-center">
+                    <div class="text-[10px] sm:text-xs uppercase tracking-wider text-emerald-300 font-semibold">Masa</div>
+                    <div id="timer-display" class="text-xl sm:text-2xl font-bold text-white leading-none">60s</div>
+                </div>
+            </div>
+
+            <!-- Butang Bunyi, Mod Pergerakan, Tukar Kamera & Keluar -->
+            <div class="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+                <button id="toggle-motion-btn" title="Mod Tangkap Gerakan Tangan" class="bg-slate-900/75 hover:bg-slate-800 backdrop-blur-md p-2.5 rounded-2xl border-2 border-white/20 shadow-lg text-lg sm:text-xl transition">
+                    👋
+                </button>
+                <button id="switch-cam-btn" title="Tukar Kamera Depan/Belakang" class="hidden bg-slate-900/75 hover:bg-slate-800 backdrop-blur-md p-2.5 rounded-2xl border-2 border-white/20 shadow-lg text-lg sm:text-xl transition">
+                    🔄
+                </button>
+                <button id="mute-btn" title="Bunyi" class="bg-slate-900/75 hover:bg-slate-800 backdrop-blur-md p-2.5 rounded-2xl border-2 border-white/20 shadow-lg text-lg sm:text-xl transition">
+                    🔊
+                </button>
+                <button id="quit-btn" title="Menu Utama" class="bg-rose-600/90 hover:bg-rose-500 backdrop-blur-md px-3 py-2.5 rounded-2xl border-2 border-rose-300/40 shadow-lg font-bold text-sm sm:text-base transition">
+                    ✕
+                </button>
+            </div>
+        </div>
+
+        <!-- Kad Soalan Matematik Terapung di Bahagian Atas Tengah -->
+        <div class="w-full flex flex-col items-center mt-2 sm:mt-4">
+            <div id="question-card" class="bg-white/95 text-slate-900 px-7 py-3 sm:px-10 sm:py-4 rounded-3xl shadow-2xl border-4 border-sky-400 flex flex-col items-center transform transition-all">
+                <span id="question-label" class="text-xs sm:text-sm font-bold uppercase tracking-widest text-sky-600 mb-0.5">
+                    Cari Jawapan AR!
+                </span>
+                <div id="question-text" class="text-4xl sm:text-6xl font-bold tracking-tight text-slate-800">
+                    5 + 3 = ?
+                </div>
+            </div>
+            <!-- Petunjuk Mod Gerakan Tangan -->
+            <div id="motion-hint" class="hidden mt-2 bg-emerald-600/90 backdrop-blur-sm text-white text-xs sm:text-sm font-semibold px-4 py-1.5 rounded-full shadow-md">
+                👋 Lambaikan tangan di hadapan kamera untuk pecahkan belon jawapan!
+            </div>
+        </div>
+
+        <!-- Ruang Bawah (Petunjuk Ringkas) -->
+        <div class="w-full text-center pb-1">
+            <span id="camera-status-pill" class="inline-block bg-slate-950/60 backdrop-blur-sm text-white/90 text-xs sm:text-sm px-4 py-1.5 rounded-full border border-white/15">
+                🎯 Sentuh atau pecahkan belon nombor yang betul!
+            </span>
+        </div>
+    </div>
+
+    <!-- 4. Skrin Menu Utama (Mula Permainan) -->
+    <div id="start-screen" class="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm overflow-y-auto">
+        <div class="bg-white text-slate-800 w-full max-w-lg rounded-3xl p-6 sm:p-8 shadow-2xl border-4 border-sky-400 animate-pop my-auto">
+            <!-- Tajuk & Ikon -->
+            <div class="text-center mb-6">
+                <div class="inline-flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 rounded-3xl bg-gradient-to-tr from-sky-400 to-indigo-500 text-4xl sm:text-5xl shadow-lg mb-3">
+                    🫧
+                </div>
+                <h1 class="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight">
+                    AR Matematik
+                </h1>
+                <p class="text-slate-600 font-medium text-sm sm:text-base mt-1">
+                    Pecahkan belon jawapan <span class="text-emerald-600 font-bold">Tambah (+)</span> & <span class="text-rose-600 font-bold">Tolak (-)</span> di dunia nyata!
+                </p>
+            </div>
+
+            <!-- Pilihan Operasi Matematik -->
+            <div class="mb-5">
+                <label class="block text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500 mb-2">
+                    1. Pilih Operasi
+                </label>
+                <div class="grid grid-cols-3 gap-2.5">
+                    <button type="button" data-op="add" class="op-btn btn-3d py-3 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-emerald-500 bg-emerald-500 text-white shadow-[0_4px_0_#047857]">
+                        ➕ Tambah
+                    </button>
+                    <button type="button" data-op="sub" class="op-btn btn-3d py-3 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 shadow-[0_4px_0_#cbd5e1]">
+                        ➖ Tolak
+                    </button>
+                    <button type="button" data-op="mix" class="op-btn btn-3d py-3 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 shadow-[0_4px_0_#cbd5e1]">
+                        🔀 Campur
+                    </button>
+                </div>
+            </div>
+
+            <!-- Pilihan Tahap Kesukaran -->
+            <div class="mb-5">
+                <label class="block text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-500 mb-2">
+                    2. Pilih Tahap
+                </label>
+                <div class="grid grid-cols-3 gap-2.5">
+                    <button type="button" data-diff="easy" class="diff-btn btn-3d py-2.5 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-sky-500 bg-sky-500 text-white shadow-[0_4px_0_#0369a1]">
+                        <div>Mudah</div>
+                        <div class="text-[11px] font-medium opacity-90">Nombor 1 - 10</div>
+                    </button>
+                    <button type="button" data-diff="medium" class="diff-btn btn-3d py-2.5 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 shadow-[0_4px_0_#cbd5e1]">
+                        <div>Sederhana</div>
+                        <div class="text-[11px] font-medium opacity-80">Nombor 1 - 20</div>
+                    </button>
+                    <button type="button" data-diff="hard" class="diff-btn btn-3d py-2.5 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 shadow-[0_4px_0_#cbd5e1]">
+                        <div>Sukar</div>
+                        <div class="text-[11px] font-medium opacity-80">Nombor 1 - 50</div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Pilihan Mod Kawalan AR -->
+            <div class="mb-6 bg-indigo-50 p-3.5 rounded-2xl border border-indigo-200 flex items-center justify-between gap-3">
+                <div>
+                    <div class="font-bold text-indigo-950 text-sm sm:text-base flex items-center gap-1.5">
+                        👋 Mod Tangkap Gerakan Tangan
+                    </div>
+                    <div class="text-xs text-indigo-700">
+                        Lambaikan tangan di kamera untuk pecahkan belon (atau sentuh skrin).
+                    </div>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input type="checkbox" id="motion-checkbox" class="sr-only peer">
+                    <div class="w-12 h-7 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-emerald-500"></div>
+                </label>
+            </div>
+
+            <!-- Butang Mula Kamera & Permainan -->
+            <button id="start-game-btn" class="btn-3d w-full py-4 rounded-2xl bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 text-white font-bold text-xl sm:text-2xl shadow-[0_6px_0_#be123c] hover:brightness-105 flex items-center justify-center gap-2">
+                <span>📸 Mula Main AR!</span>
+            </button>
+
+            <p id="camera-note" class="text-center text-xs text-slate-500 mt-3">
+                Benarkan akses kamera untuk pengalaman AR sebenar. Jika tiada kamera, mod angkasa maya akan digunakan secara automatik.
+            </p>
+        </div>
+    </div>
+
+    <!-- 5. Skrin Tamat Permainan (Game Over / Keputusan) -->
+    <div id="gameover-screen" class="hidden absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
+        <div class="bg-white text-slate-800 w-full max-w-md rounded-3xl p-6 sm:p-8 shadow-2xl border-4 border-amber-400 text-center animate-pop">
+            <div id="gameover-emoji" class="text-6xl sm:text-7xl mb-2">🏆</div>
+            <h2 id="gameover-title" class="text-3xl sm:text-4xl font-bold text-slate-900">Syabas!</h2>
+            <p id="gameover-subtitle" class="text-slate-600 font-medium text-sm sm:text-base mt-1 mb-5">
+                Masa telah tamat! Lihat pencapaian hebat kamu:
+            </p>
+
+            <!-- Statistik Skor -->
+            <div class="grid grid-cols-3 gap-2.5 bg-slate-100 p-4 rounded-2xl mb-6 border border-slate-200">
+                <div>
+                    <div class="text-xs font-bold uppercase text-slate-500">Markah</div>
+                    <div id="final-score" class="text-2xl sm:text-3xl font-bold text-amber-500">0</div>
+                </div>
+                <div class="border-x border-slate-300">
+                    <div class="text-xs font-bold uppercase text-slate-500">Betul</div>
+                    <div id="final-correct" class="text-2xl sm:text-3xl font-bold text-emerald-600">0</div>
+                </div>
+                <div>
+                    <div class="text-xs font-bold uppercase text-slate-500">Kombo Max</div>
+                    <div id="final-streak" class="text-2xl sm:text-3xl font-bold text-sky-600">0</div>
+                </div>
+            </div>
+
+            <!-- Butang Main Semula & Menu -->
+            <div class="flex flex-col sm:flex-row gap-3">
+                <button id="play-again-btn" class="btn-3d flex-1 py-3.5 px-4 rounded-2xl bg-emerald-500 text-white font-bold text-lg shadow-[0_5px_0_#047857] hover:bg-emerald-400">
+                    🔄 Main Lagi
+                </button>
+                <button id="back-menu-btn" class="btn-3d py-3.5 px-5 rounded-2xl bg-slate-200 text-slate-800 font-bold text-lg shadow-[0_5px_0_#94a3b8] hover:bg-slate-300">
+                    🏠 Menu
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Mesej Toast Makluman (Pengganti alert()) -->
+    <div id="toast-message" class="hidden fixed bottom-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900/90 text-white px-5 py-2.5 rounded-full text-sm font-semibold shadow-xl border border-white/20 transition-opacity duration-300">
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * AR MATEMATIK: TAMBAH & TOLAK (BAHASA MELAYU)
+         * Menggunakan Kamera WebRTC + Kanvas 2D Interaktif + Pengesanan Gerakan Tangan
+         * ============================================================================
+         */
+
+        // --- 1. SISTEM AUDIO WEB (KESAN BUNYI SINTESIS TANPA FAIL LUAR) ---
+        class SoundFX {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    if (AudioContext) {
+                        this.ctx = new AudioContext();
+                    }
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            toggleMute() {
+                this.muted = !this.muted;
+                return this.muted;
+            }
+
+            playPop() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(320, now);
+                osc.frequency.exponentialRampToValueAtTime(750, now + 0.09);
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.09);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.09);
+            }
+
+            playCorrect() {
+                if (this.muted || !this.ctx) return;
+                const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+                notes.forEach((freq, idx) => {
+                    const now = this.ctx.currentTime + idx * 0.07;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, now);
+                    gain.gain.setValueAtTime(0.28, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.25);
+                });
+            }
+
+            playWrong() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(190, now);
+                osc.frequency.linearRampToValueAtTime(125, now + 0.28);
+                gain.gain.setValueAtTime(0.25, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.28);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.28);
+            }
+
+            playGameOver() {
+                if (this.muted || !this.ctx) return;
+                const notes = [587.33, 523.25, 493.88, 523.25, 659.25];
+                notes.forEach((freq, idx) => {
+                    const now = this.ctx.currentTime + idx * 0.12;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, now);
+                    gain.gain.setValueAtTime(0.25, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.35);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.35);
+                });
+            }
+        }
+
+        const sfx = new SoundFX();
+
+        // --- 2. KEADAAN PERMAINAN (GAME STATE) ---
+        const state = {
+            isPlaying: false,
+            operation: 'add',     // 'add', 'sub', 'mix'
+            difficulty: 'easy',   // 'easy', 'medium', 'hard'
+            motionMode: false,    // Pengesanan gerakan tangan menggunakan webcam
+            cameraActive: false,
+            facingMode: 'environment', // 'environment' (belakang) atau 'user' (depan)
+            stream: null,
+
+            score: 0,
+            lives: 3,
+            streak: 0,
+            maxStreak: 0,
+            correctCount: 0,
+            timeLeft: 60,
+            timerInterval: null,
+
+            currentQuestion: { text: '5 + 3 = ?', answer: 8 },
+            bubbles: [],
+            particles: [],
+            floatingTexts: [],
+            bgStars: [],
+            motionHotspots: [] // Kawasan pergerakan yang dikesan oleh kamera
+        };
+
+        // --- 3. ELEMEN DOM ---
+        const videoEl = document.getElementById('webcam-video');
+        const motionCanvas = document.getElementById('motion-canvas');
+        const motionCtx = motionCanvas.getContext('2d', { willReadFrequently: true });
+        const gameCanvas = document.getElementById('game-canvas');
+        const ctx = gameCanvas.getContext('2d');
+
+        const startScreen = document.getElementById('start-screen');
+        const gameHud = document.getElementById('game-hud');
+        const gameoverScreen = document.getElementById('gameover-screen');
+
+        const questionCard = document.getElementById('question-card');
+        const questionText = document.getElementById('question-text');
+        const scoreDisplay = document.getElementById('score-display');
+        const timerDisplay = document.getElementById('timer-display');
+        const heartsContainer = document.getElementById('hearts-container');
+        const streakBadge = document.getElementById('streak-badge');
+        const cameraStatusPill = document.getElementById('camera-status-pill');
+        const motionHint = document.getElementById('motion-hint');
+        const toggleMotionBtn = document.getElementById('toggle-motion-btn');
+        const switchCamBtn = document.getElementById('switch-cam-btn');
+        const muteBtn = document.getElementById('mute-btn');
+        const toastEl = document.getElementById('toast-message');
+
+        let prevFrameData = null;
+        let lastFrameTime = 0;
+
+        // --- 4. FUNGSI BANTUAN UI & TOAST ---
+        let toastTimeout;
+        function showToast(msg) {
+            toastEl.textContent = msg;
+            toastEl.classList.remove('hidden');
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toastEl.classList.add('hidden');
+            }, 3000);
+        }
+
+        function resizeCanvas() {
+            gameCanvas.width = window.innerWidth;
+            gameCanvas.height = window.innerHeight;
+            // Saiz rendah untuk pemprosesan pengesanan gerakan yang laju
+            motionCanvas.width = 64;
+            motionCanvas.height = 48;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Jana bintang hiasan untuk mod latar belakang maya (fallback)
+        function initBgStars() {
+            state.bgStars = [];
+            for (let i = 0; i < 45; i++) {
+                state.bgStars.push({
+                    x: Math.random() * gameCanvas.width,
+                    y: Math.random() * gameCanvas.height,
+                    r: Math.random() * 2.5 + 1,
+                    speed: Math.random() * 0.4 + 0.1,
+                    alpha: Math.random() * 0.7 + 0.3
+                });
+            }
+        }
+        initBgStars();
+
+        // --- 5. PENGURUSAN KAMERA AR (WEBRTC) ---
+        async function startCamera(preferredFacing = 'environment') {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                enableFallbackMode("Pelayar tidak menyokong kamera. Mod Angkasa AR diaktifkan.");
+                return false;
+            }
+
+            // Hentikan aliran sedia ada jika ada
+            stopCamera();
+
+            try {
+                const constraints = {
+                    video: {
+                        facingMode: { ideal: preferredFacing },
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: false
+                };
+
+                const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                state.stream = stream;
+                videoEl.srcObject = stream;
+                await videoEl.play();
+
+                // Semak sama ada kamera depan (user) atau belakang (environment)
+                const track = stream.getVideoTracks()[0];
+                const settings = track.getSettings ? track.getSettings() : {};
+                const actualFacing = settings.facingMode || preferredFacing;
+                state.facingMode = actualFacing;
+
+                // Cerminkan video jika menggunakan kamera depan atau desktop webcam
+                if (actualFacing === 'user' || !('ontouchstart' in window)) {
+                    videoEl.classList.add('mirror-video');
+                } else {
+                    videoEl.classList.remove('mirror-video');
+                }
+
+                videoEl.classList.remove('hidden');
+                state.cameraActive = true;
+                switchCamBtn.classList.remove('hidden');
+                updateStatusPill();
+                return true;
+            } catch (err) {
+                console.warn("Kamera tidak dapat diakses:", err);
+                enableFallbackMode("Kamera tidak tersedia. Bermain dalam Mod Angkasa Maya!");
+                return false;
+            }
+        }
+
+        function stopCamera() {
+            if (state.stream) {
+                state.stream.getTracks().forEach(track => track.stop());
+                state.stream = null;
+            }
+            videoEl.classList.add('hidden');
+            state.cameraActive = false;
+            prevFrameData = null;
+        }
+
+        function enableFallbackMode(message) {
+            state.cameraActive = false;
+            videoEl.classList.add('hidden');
+            switchCamBtn.classList.add('hidden');
+            if (state.motionMode) {
+                state.motionMode = false;
+                updateMotionUI();
+            }
+            showToast(message);
+            updateStatusPill();
+        }
+
+        function updateStatusPill() {
+            if (state.motionMode && state.cameraActive) {
+                cameraStatusPill.textContent = "👋 Mod Gerakan Tangan Aktif! Lambaikan tangan pada jawapan!";
+            } else if (state.cameraActive) {
+                cameraStatusPill.textContent = "📸 Kamera AR Aktif! Sentuh belon nombor yang betul!";
+            } else {
+                cameraStatusPill.textContent = "🌌 Mod Angkasa Maya! Sentuh belon nombor yang betul!";
+            }
+        }
+
+        // --- 6. PENGESANAN GERAKAN TANGAN (OPTICAL FRAME DIFFERENCING) ---
+        function detectCameraMotion() {
+            state.motionHotspots = [];
+            if (!state.motionMode || !state.cameraActive || videoEl.readyState < 2) {
+                prevFrameData = null;
+                return;
+            }
+
+            const w = motionCanvas.width;
+            const h = motionCanvas.height;
+
+            motionCtx.save();
+            // Selaraskan orientasi cermin dengan paparan video
+            if (videoEl.classList.contains('mirror-video')) {
+                motionCtx.translate(w, 0);
+                motionCtx.scale(-1, 1);
+            }
+            motionCtx.drawImage(videoEl, 0, 0, w, h);
+            motionCtx.restore();
+
+            const currentFrame = motionCtx.getImageData(0, 0, w, h).data;
+
+            if (prevFrameData) {
+                const scaleX = gameCanvas.width / w;
+                const scaleY = gameCanvas.height / h;
+
+                // Sampel grid 2x2 piksel untuk kelajuan tinggi
+                for (let y = 0; y < h; y += 2) {
+                    for (let x = 0; x < w; x += 2) {
+                        const idx = (y * w + x) * 4;
+                        const rDiff = Math.abs(currentFrame[idx] - prevFrameData[idx]);
+                        const gDiff = Math.abs(currentFrame[idx + 1] - prevFrameData[idx + 1]);
+                        const bDiff = Math.abs(currentFrame[idx + 2] - prevFrameData[idx + 2]);
+                        const diff = (rDiff + gDiff + bDiff) / 3;
+
+                        if (diff > 38) {
+                            state.motionHotspots.push({
+                                x: (x + 1) * scaleX,
+                                y: (y + 1) * scaleY
+                            });
+                        }
+                    }
+                }
+            }
+
+            prevFrameData = new Uint8ClampedArray(currentFrame);
+        }
+
+        // --- 7. PENJANA SOALAN MATEMATIK (TAMBAH & TOLAK) ---
+        function generateQuestion() {
+            let maxNum = 10;
+            if (state.difficulty === 'medium') maxNum = 20;
+            if (state.difficulty === 'hard') maxNum = 50;
+
+            let op = state.operation;
+            if (op === 'mix') {
+                op = Math.random() < 0.5 ? 'add' : 'sub';
+            }
+
+            let a, b, answer, text;
+
+            if (op === 'add') {
+                // Pastikan hasil tambah tidak melebihi julat tahap dengan ketara
+                a = Math.floor(Math.random() * maxNum) + 1;
+                b = Math.floor(Math.random() * maxNum) + 1;
+                answer = a + b;
+                text = `${a} + ${b} = ?`;
+            } else {
+                // Tolak: Pastikan jawapan tidak negatif (>= 0) untuk sekolah rendah
+                a = Math.floor(Math.random() * maxNum) + 2;
+                b = Math.floor(Math.random() * a) + 1;
+                answer = a - b;
+                text = `${a} - ${b} = ?`;
+            }
+
+            state.currentQuestion = { text, answer };
+            questionText.textContent = text;
+
+            // Animasi segar pada kad soalan
+            questionCard.classList.remove('animate-pop');
+            void questionCard.offsetWidth; // trigger reflow
+            questionCard.classList.add('animate-pop');
+
+            spawnAnswerBubbles(answer, maxNum);
+        }
+
+        // --- 8. PENJANA BUIH JAWAPAN AR 3D ---
+        const BUBBLE_PALETTES = [
+            { main: '#0ea5e9', light: '#7dd3fc', dark: '#0369a1' }, // Biru Langit
+            { main: '#10b981', light: '#6ee7b7', dark: '#047857' }, // Hijau Zamrud
+            { main: '#f59e0b', light: '#fcd34d', dark: '#b45309' }, // Kuning Amber
+            { main: '#ec4899', light: '#f9a8d4', dark: '#be185d' }, // Merah Jambu
+            { main: '#8b5cf6', light: '#c4b5fd', dark: '#5b21b6' }  // Ungu Violet
+        ];
+
+        function spawnAnswerBubbles(correctAnswer, maxNum) {
+            state.bubbles = [];
+            const bubbleCount = 4; // 1 jawapan betul + 3 pengganggu
+            const answers = new Set([correctAnswer]);
+
+            while (answers.size < bubbleCount) {
+                // Jana nombor salah yang munasabah (berhampiran jawapan betul)
+                const offset = Math.floor(Math.random() * 9) - 4;
+                let fake = correctAnswer + offset;
+                if (fake < 0 || fake === correctAnswer) {
+                    fake = Math.floor(Math.random() * (maxNum + 5));
+                }
+                if (fake !== correctAnswer) {
+                    answers.add(fake);
+                }
+            }
+
+            const answerArray = Array.from(answers).sort(() => Math.random() - 0.5);
+            const w = gameCanvas.width;
+            const h = gameCanvas.height;
+
+            // Kawasan selamat (elak bahagian atas tempat kad soalan berada)
+            const topSafe = Math.min(230, h * 0.30);
+            const bottomSafe = h - 90;
+            const radius = Math.max(38, Math.min(54, Math.min(w, h) * 0.085));
+
+            answerArray.forEach((val, index) => {
+                let x, y, validPosition;
+                let attempts = 0;
+
+                // Pastikan belon tidak bertindih antara satu sama lain semasa muncul
+                do {
+                    validPosition = true;
+                    x = radius + 20 + Math.random() * (w - (radius + 20) * 2);
+                    y = topSafe + radius + Math.random() * Math.max(60, (bottomSafe - topSafe - radius * 2));
+
+                    for (const other of state.bubbles) {
+                        const dist = Math.hypot(x - other.x, y - other.y);
+                        if (dist < radius * 2.3) {
+                            validPosition = false;
+                            break;
+                        }
+                    }
+                    attempts++;
+                } while (!validPosition && attempts < 40);
+
+                const palette = BUBBLE_PALETTES[index % BUBBLE_PALETTES.length];
+                const speedBase = state.difficulty === 'easy' ? 0.65 : (state.difficulty === 'medium' ? 0.95 : 1.25);
+
+                state.bubbles.push({
+                    value: val,
+                    isCorrect: val === correctAnswer,
+                    x,
+                    y,
+                    vx: (Math.random() < 0.5 ? -1 : 1) * (speedBase + Math.random() * 0.5),
+                    vy: (Math.random() < 0.5 ? -1 : 1) * (speedBase + Math.random() * 0.5),
+                    radius,
+                    baseRadius: radius,
+                    wobblePhase: Math.random() * Math.PI * 2,
+                    palette,
+                    motionCharge: 0, // Untuk mod gerakan tangan (0 -> 1)
+                    popping: false,
+                    scale: 0.1
+                });
+            });
+        }
+
+        // --- 9. KESAN ZARAH (KONFETI) & TEKS TERAPUNG ---
+        function createExplosion(x, y, color, isCelebration = false) {
+            const count = isCelebration ? 36 : 16;
+            const colors = isCelebration
+                ? ['#fde047', '#38bdf8', '#4ade80', '#f472b6', '#fb923c', '#ffffff']
+                : [color, '#ffffff', '#94a3b8'];
+
+            for (let i = 0; i < count; i++) {
+                const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+                const speed = (isCelebration ? 3 : 2) + Math.random() * 5;
+                state.particles.push({
+                    x,
+                    y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed - (isCelebration ? 2 : 0),
+                    size: Math.random() * 7 + 4,
+                    color: colors[Math.floor(Math.random() * colors.length)],
+                    alpha: 1,
+                    gravity: 0.15,
+                    shape: Math.random() < 0.5 ? 'circle' : 'rect',
+                    rotation: Math.random() * Math.PI * 2
+                });
+            }
+        }
+
+        function createFloatingText(x, y, text, color) {
+            state.floatingTexts.push({
+                x,
+                y,
+                text,
+                color,
+                alpha: 1,
+                vy: -2.2
+            });
+        }
+
+        // --- 10. INTERAKSI PEMAIN (SENTUH / KLIK / GERAKAN TANGAN) ---
+        function handleBubbleHit(bubble) {
+            if (!state.isPlaying || bubble.popping) return;
+            bubble.popping = true;
+
+            if (bubble.isCorrect) {
+                // JAWAPAN BETUL!
+                sfx.playCorrect();
+                state.streak++;
+                if (state.streak > state.maxStreak) state.maxStreak = state.streak;
+                state.correctCount++;
+
+                const bonus = state.streak >= 2 ? state.streak * 5 : 0;
+                const points = 10 + bonus;
+                state.score += points;
+
+                createExplosion(bubble.x, bubble.y, bubble.palette.main, true);
+                createFloatingText(bubble.x, bubble.y - 15, `Betul! +${points}`, '#4ade80');
+
+                // Tambah masa bonus +2 saat setiap 3 jawapan betul berturut-turut
+                if (state.streak % 3 === 0) {
+                    state.timeLeft = Math.min(99, state.timeLeft + 3);
+                    createFloatingText(bubble.x, bubble.y - 50, `⏱️ +3 Saat!`, '#38bdf8');
+                }
+
+                updateHUD();
+
+                // Hasilkan soalan baharu selepas jeda singkat
+                setTimeout(() => {
+                    if (state.isPlaying) generateQuestion();
+                }, 380);
+            } else {
+                // JAWAPAN SALAH!
+                sfx.playWrong();
+                state.streak = 0;
+                state.lives--;
+
+                createExplosion(bubble.x, bubble.y, '#ef4444', false);
+                createFloatingText(bubble.x, bubble.y - 15, `Cuba Lagi!`, '#fb7185');
+
+                // Gegarkan kad soalan
+                questionCard.classList.remove('animate-shake');
+                void questionCard.offsetWidth;
+                questionCard.classList.add('animate-shake');
+
+                // Buang belon salah dari senarai
+                state.bubbles = state.bubbles.filter(b => b !== bubble);
+                updateHUD();
+
+                if (state.lives <= 0) {
+                    endGame("Nyawa Telah Habis!");
+                }
+            }
+        }
+
+        function checkTapInput(clientX, clientY) {
+            if (!state.isPlaying) return;
+            sfx.init();
+
+            const rect = gameCanvas.getBoundingClientRect();
+            const x = clientX - rect.left;
+            const y = clientY - rect.top;
+
+            // Semak dari belon teratas ke bawah
+            for (let i = state.bubbles.length - 1; i >= 0; i--) {
+                const b = state.bubbles[i];
+                const dist = Math.hypot(x - b.x, y - b.y);
+                // Beri sedikit ruang toleransi (+10px) supaya mudah disentuh kanak-kanak
+                if (dist <= b.radius + 10) {
+                    sfx.playPop();
+                    handleBubbleHit(b);
+                    break;
+                }
+            }
+        }
+
+        gameCanvas.addEventListener('pointerdown', (e) => {
+            checkTapInput(e.clientX, e.clientY);
+        });
+
+        // --- 11. KEMASKINI HUD & KITARAN PERMAINAN ---
+        function updateHUD() {
+            scoreDisplay.textContent = state.score;
+            timerDisplay.textContent = `${state.timeLeft}s`;
+
+            // Kemaskini ikon hati
+            let heartsHTML = '';
+            for (let i = 0; i < 3; i++) {
+                heartsHTML += i < state.lives ? '<span>❤️</span>' : '<span class="opacity-30 grayscale">🖤</span>';
+            }
+            heartsContainer.innerHTML = heartsHTML;
+
+            // Kemaskini lencana kombo
+            if (state.streak >= 2) {
+                streakBadge.textContent = `🔥 ${state.streak}x Kombo!`;
+                streakBadge.classList.remove('hidden');
+            } else {
+                streakBadge.classList.add('hidden');
+            }
+        }
+
+        async function startGame() {
+            sfx.init();
+            sfx.playPop();
+
+            // Tetapkan nilai awal
+            state.score = 0;
+            state.lives = 3;
+            state.streak = 0;
+            state.maxStreak = 0;
+            state.correctCount = 0;
+            state.timeLeft = 60;
+            state.particles = [];
+            state.floatingTexts = [];
+
+            startScreen.classList.add('hidden');
+            gameoverScreen.classList.add('hidden');
+            gameHud.classList.remove('hidden');
+
+            // Mulakan kamera AR jika belum aktif
+            if (!state.cameraActive) {
+                await startCamera(state.facingMode);
+            }
+
+            updateMotionUI();
+            updateHUD();
+            state.isPlaying = true;
+            generateQuestion();
+
+            // Mulakan pemasa undur
+            clearInterval(state.timerInterval);
+            state.timerInterval = setInterval(() => {
+                if (!state.isPlaying) return;
+                state.timeLeft--;
+                updateHUD();
+
+                if (state.timeLeft <= 0) {
+                    endGame("Masa Telah Tamat!");
+                }
+            }, 1000);
+        }
+
+        function endGame(reasonText) {
+            state.isPlaying = false;
+            clearInterval(state.timerInterval);
+            sfx.playGameOver();
+
+            gameHud.classList.add('hidden');
+            gameoverScreen.classList.remove('hidden');
+
+            document.getElementById('gameover-subtitle').textContent = reasonText;
+            document.getElementById('final-score').textContent = state.score;
+            document.getElementById('final-correct').textContent = state.correctCount;
+            document.getElementById('final-streak').textContent = state.maxStreak;
+
+            const emojiEl = document.getElementById('gameover-emoji');
+            const titleEl = document.getElementById('gameover-title');
+            if (state.score >= 100) {
+                emojiEl.textContent = '🏆';
+                titleEl.textContent = 'Cemerlang!';
+            } else if (state.score >= 40) {
+                emojiEl.textContent = '🌟';
+                titleEl.textContent = 'Syabas!';
+            } else {
+                emojiEl.textContent = '🎈';
+                titleEl.textContent = 'Usaha Bagus!';
+            }
+        }
+
+        function returnToMenu() {
+            state.isPlaying = false;
+            clearInterval(state.timerInterval);
+            stopCamera();
+            gameHud.classList.add('hidden');
+            gameoverScreen.classList.add('hidden');
+            startScreen.classList.remove('hidden');
+        }
+
+        // --- 12. LUKISAN GRAFIK AR (BUIH 3D, ZARAH & RETICLE) ---
+        function drawBubble3D(b) {
+            ctx.save();
+            ctx.translate(b.x, b.y);
+            ctx.scale(b.scale, b.scale);
+
+            const r = b.radius;
+
+            // Bayang-bayang lembut untuk kejelasan di atas suapan kamera nyata
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+            ctx.shadowBlur = 14;
+            ctx.shadowOffsetY = 6;
+
+            // Sfera Gradien 3D
+            const grad = ctx.createRadialGradient(-r * 0.32, -r * 0.32, r * 0.1, 0, 0, r);
+            grad.addColorStop(0, b.palette.light);
+            grad.addColorStop(0.55, b.palette.main);
+            grad.addColorStop(1, b.palette.dark);
+
+            ctx.beginPath();
+            ctx.arc(0, 0, r, 0, Math.PI * 2);
+            ctx.fillStyle = grad;
+            ctx.fill();
+
+            // Bingkai luar bercahaya (membantu kontras dalam AR)
+            ctx.shadowColor = 'transparent';
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.stroke();
+
+            // Pantulan cahaya berkilat (Specular highlight) pada bahagian atas kiri
+            ctx.beginPath();
+            ctx.ellipse(-r * 0.34, -r * 0.34, r * 0.24, r * 0.13, -Math.PI / 4, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+            ctx.fill();
+
+            // Gelang cas gerakan tangan (jika mod gerakan aktif & belon sedang disentuh tangan)
+            if (b.motionCharge > 0) {
+                ctx.beginPath();
+                ctx.arc(0, 0, r + 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * b.motionCharge);
+                ctx.lineWidth = 6;
+                ctx.strokeStyle = '#fde047';
+                ctx.stroke();
+            }
+
+            // Teks Nombor Jawapan di Tengah Belon
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `700 ${Math.round(r * 0.78)}px 'Fredoka', sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+            ctx.strokeText(b.value, 0, 2);
+            ctx.fillText(b.value, 0, 2);
+
+            ctx.restore();
+        }
+
+        function gameLoop(timestamp) {
+            const dt = Math.min(32, timestamp - lastFrameTime);
+            lastFrameTime = timestamp;
+
+            const w = gameCanvas.width;
+            const h = gameCanvas.height;
+            ctx.clearRect(0, 0, w, h);
+
+            // 1. Jika kamera tidak aktif, lukis bintang angkasa maya bergerak perlahan
+            if (!state.cameraActive) {
+                for (const star of state.bgStars) {
+                    star.y += star.speed;
+                    if (star.y > h) {
+                        star.y = 0;
+                        star.x = Math.random() * w;
+                    }
+                    ctx.beginPath();
+                    ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(255, 255, 255, ${star.alpha})`;
+                    ctx.fill();
+                }
+            }
+
+            if (state.isPlaying) {
+                // 2. Kesan gerakan kamera jika mod gerakan tangan diaktifkan
+                if (state.motionMode && state.cameraActive) {
+                    detectCameraMotion();
+                    // Papar titik percikan cahaya halus tempat tangan dikesan
+                    ctx.fillStyle = 'rgba(253, 224, 71, 0.35)';
+                    for (const pt of state.motionHotspots) {
+                        ctx.beginPath();
+                        ctx.arc(pt.x, pt.y, 10, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+
+                // 3. Kemaskini & Lukis Buih Jawapan AR
+                const topBoundary = Math.min(210, h * 0.27);
+                const bottomBoundary = h - 65;
+
+                for (const b of state.bubbles) {
+                    // Animasi membesar semasa muncul
+                    if (b.scale < 1) {
+                        b.scale = Math.min(1, b.scale + 0.08);
+                    }
+
+                    // Gerakan terapung organik
+                    b.wobblePhase += 0.04;
+                    b.x += b.vx + Math.sin(b.wobblePhase) * 0.4;
+                    b.y += b.vy + Math.cos(b.wobblePhase * 0.8) * 0.4;
+
+                    // Lantunan pada sempadan skrin
+                    if (b.x - b.radius < 12) {
+                        b.x = 12 + b.radius;
+                        b.vx = Math.abs(b.vx);
+                    } else if (b.x + b.radius > w - 12) {
+                        b.x = w - 12 - b.radius;
+                        b.vx = -Math.abs(b.vx);
+                    }
+
+                    if (b.y - b.radius < topBoundary) {
+                        b.y = topBoundary + b.radius;
+                        b.vy = Math.abs(b.vy);
+                    } else if (b.y + b.radius > bottomBoundary) {
+                        b.y = bottomBoundary - b.radius;
+                        b.vy = -Math.abs(b.vy);
+                    }
+
+                    // Semak perlanggaran dengan gerakan tangan (jika mod aktif)
+                    if (state.motionMode && state.cameraActive && !b.popping) {
+                        let hits = 0;
+                        for (const pt of state.motionHotspots) {
+                            if (Math.hypot(pt.x - b.x, pt.y - b.y) <= b.radius) {
+                                hits++;
+                            }
+                        }
+                        if (hits >= 3) {
+                            b.motionCharge += 0.14;
+                            if (b.motionCharge >= 1) {
+                                sfx.playPop();
+                                handleBubbleHit(b);
+                            }
+                        } else {
+                            b.motionCharge = Math.max(0, b.motionCharge - 0.06);
+                        }
+                    }
+
+                    drawBubble3D(b);
+                }
+            }
+
+            // 4. Kemaskini & Lukis Zarah Konfeti
+            for (let i = state.particles.length - 1; i >= 0; i--) {
+                const p = state.particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += p.gravity;
+                p.alpha -= 0.022;
+                p.rotation += 0.1;
+
+                if (p.alpha <= 0) {
+                    state.particles.splice(i, 1);
+                    continue;
+                }
+
+                ctx.save();
+                ctx.globalAlpha = p.alpha;
+                ctx.translate(p.x, p.y);
+                ctx.rotate(p.rotation);
+                ctx.fillStyle = p.color;
+                if (p.shape === 'circle') {
+                    ctx.beginPath();
+                    ctx.arc(0, 0, p.size / 2, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.7);
+                }
+                ctx.restore();
+            }
+
+            // 5. Kemaskini & Lukis Teks Skor Terapung
+            for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+                const ft = state.floatingTexts[i];
+                ft.y += ft.vy;
+                ft.alpha -= 0.018;
+
+                if (ft.alpha <= 0) {
+                    state.floatingTexts.splice(i, 1);
+                    continue;
+                }
+
+                ctx.save();
+                ctx.globalAlpha = ft.alpha;
+                ctx.font = "700 28px 'Fredoka', sans-serif";
+                ctx.textAlign = 'center';
+                ctx.lineWidth = 4;
+                ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+                ctx.strokeText(ft.text, ft.x, ft.y);
+                ctx.fillStyle = ft.color;
+                ctx.fillText(ft.text, ft.x, ft.y);
+                ctx.restore();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- 13. PENGENDALI ACARA MENU & BUTANG KAWALAN ---
+        // Pilih Operasi
+        document.querySelectorAll('.op-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                sfx.init();
+                sfx.playPop();
+                state.operation = btn.dataset.op;
+
+                document.querySelectorAll('.op-btn').forEach(b => {
+                    b.className = 'op-btn btn-3d py-3 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 shadow-[0_4px_0_#cbd5e1]';
+                });
+                btn.className = 'op-btn btn-3d py-3 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-emerald-500 bg-emerald-500 text-white shadow-[0_4px_0_#047857]';
+            });
+        });
+
+        // Pilih Tahap Kesukaran
+        document.querySelectorAll('.diff-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                sfx.init();
+                sfx.playPop();
+                state.difficulty = btn.dataset.diff;
+
+                document.querySelectorAll('.diff-btn').forEach(b => {
+                    b.className = 'diff-btn btn-3d py-2.5 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200 shadow-[0_4px_0_#cbd5e1]';
+                });
+                btn.className = 'diff-btn btn-3d py-2.5 px-2 rounded-2xl font-bold text-sm sm:text-base border-2 border-sky-500 bg-sky-500 text-white shadow-[0_4px_0_#0369a1]';
+            });
+        });
+
+        // Suis Mod Gerakan Tangan di Menu Utama
+        const motionCheckbox = document.getElementById('motion-checkbox');
+        motionCheckbox.addEventListener('change', (e) => {
+            state.motionMode = e.target.checked;
+        });
+
+        function updateMotionUI() {
+            motionCheckbox.checked = state.motionMode;
+            if (state.motionMode && state.cameraActive) {
+                toggleMotionBtn.classList.add('border-emerald-400', 'bg-emerald-600/80');
+                motionHint.classList.remove('hidden');
+            } else {
+                toggleMotionBtn.classList.remove('border-emerald-400', 'bg-emerald-600/80');
+                motionHint.classList.add('hidden');
+            }
+            updateStatusPill();
+        }
+
+        // Butang Togol Gerakan Tangan Semasa Bermain
+        toggleMotionBtn.addEventListener('click', () => {
+            if (!state.cameraActive) {
+                showToast("Kamera diperlukan untuk Mod Gerakan Tangan.");
+                return;
+            }
+            state.motionMode = !state.motionMode;
+            updateMotionUI();
+            showToast(state.motionMode ? "👋 Mod Gerakan Tangan Diaktifkan!" : "👆 Mod Sentuhan Skrin Diaktifkan!");
+        });
+
+        // Butang Tukar Kamera Depan / Belakang
+        switchCamBtn.addEventListener('click', async () => {
+            const nextFacing = state.facingMode === 'environment' ? 'user' : 'environment';
+            await startCamera(nextFacing);
+            showToast(nextFacing === 'user' ? "🤳 Kamera Depan" : "📷 Kamera Belakang");
+        });
+
+        // Butang Bunyi (Mute / Unmute)
+        muteBtn.addEventListener('click', () => {
+            const isMuted = sfx.toggleMute();
+            muteBtn.textContent = isMuted ? '🔇' : '🔊';
+        });
+
+        // Butang Navigasi Permainan
+        document.getElementById('start-game-btn').addEventListener('click', startGame);
+        document.getElementById('play-again-btn').addEventListener('click', startGame);
+        document.getElementById('quit-btn').addEventListener('click', returnToMenu);
+        document.getElementById('back-menu-btn').addEventListener('click', returnToMenu);
+
+        // Mulakan gelung animasi setelah halaman dimuatkan
+        window.onload = function () {
+            requestAnimationFrame(gameLoop);
+        };
+    </script>
+</body>
+</html>
